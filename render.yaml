@@ -1,0 +1,37 @@
+# Backend blueprint. Secrets are entered in Render, never committed.
+services:
+- type: web
+  runtime: python
+  plan: free
+  branch: main
+  region: oregon
+  autoDeployTrigger: 'off'
+  rootDir: backend
+  buildCommand: pip install -r requirements.txt
+  startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+  healthCheckPath: /health
+  name: joseph-sourciq-api
+  repo: https://github.com/UkejeJoseph/Sourciq
+  envVars:
+  - key: PYTHON_VERSION
+    value: 3.12.12
+  - key: ALLOWED_ORIGINS
+    value: https://joseph-sourciq.vercel.app
+  - key: TRUSTED_HOSTS
+    value: '*.onrender.com,localhost,127.0.0.1'
+  - key: PINECONE_INDEX
+    value: documind
+  - key: LOG_LEVEL
+    value: INFO
+  - key: ANTHROPIC_API_KEY
+    sync: false
+  - key: VOYAGE_API_KEY
+    sync: false
+  - key: PINECONE_API_KEY
+    sync: false
+  - key: COHERE_API_KEY
+    sync: false
+  - key: DATABASE_URL
+    sync: false
+  - key: GOOGLE_CLIENT_ID
+    sync: false

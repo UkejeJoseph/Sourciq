@@ -94,13 +94,18 @@ def rerank_chunks(
         },
     )
 
-    results = _rerank_with_retry(query, documents, effective_k)
+    if settings.FREE_ONLY:
+        from app.core.free_inference import rerank
+
+        scores = rerank(query, documents, min(effective_k, len(documents)))
+    else:
+        results = _rerank_with_retry(query, documents, effective_k)
+        scores = [(result.index, float(result.relevance_score)) for result in results]
 
     # Build RankedChunk list — map reranker results back to original chunks
     ranked: list[RankedChunk] = []
-    for result in results:
-        original = chunks[result.index]
-        rerank_score = float(result.relevance_score)
+    for index, rerank_score in scores:
+        original = chunks[index]
 
         ranked.append(
             RankedChunk(

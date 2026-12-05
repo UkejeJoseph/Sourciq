@@ -12,6 +12,8 @@ Changes from Day 2:
 """
 
 import logging
+import os
+import secrets
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse
@@ -28,6 +30,32 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _ALLOWED_NAMESPACES = frozenset({"default", "kubernetes-docs", "stripe-api", "aws-waf"})
+
+
+async def _answer_query(body: QueryRequest) -> QueryResponse:
+    try:
+        from app.rag.generation.pipeline import run_query
+
+        return await run_query(question=body.question, namespace=body.namespace, alpha=body.alpha)
+    except RetrievalError as exc:
+        logger.error("Retrieval failed", extra={"error": str(exc)})
+        raise HTTPException(status_code=503, detail="Knowledge retrieval is temporarily unavailable.") from exc
+    except Exception as exc:
+        logger.exception("Query pipeline failed")
+        raise HTTPException(status_code=503, detail="Query processing failed. Please try again.") from exc
+
+
+@router.post("/internal/query", response_model=QueryResponse, include_in_schema=False)
+@limiter.limit("10/minute")
+async def internal_query(request: Request, body: QueryRequest) -> QueryResponse:
+    expected = os.environ.get("INTERNAL_SERVICE_TOKEN", "").strip()
+    scheme, _, candidate = request.headers.get("Authorization", "").partition(" ")
+    if (not settings.FREE_ONLY or len(expected) < 32 or scheme.lower() != "bearer"
+            or not secrets.compare_digest(candidate.encode(), expected.encode())):
+        raise HTTPException(status_code=401, detail="Service authentication required")
+    if body.namespace != "kubernetes-docs":
+        raise HTTPException(status_code=403, detail="This service may only query engineering runbooks")
+    return await _answer_query(body)
 
 
 @router.post(
@@ -73,27 +101,7 @@ async def query(
         },
     )
 
-    try:
-        # Lazy import: cohere/voyageai/pinecone are heavy; keep /health cold-start light
-        from app.rag.generation.pipeline import run_query
-
-        response = await run_query(
-            question=body.question,
-            namespace=body.namespace,
-            alpha=body.alpha,
-        )
-    except RetrievalError as exc:
-        logger.error("Retrieval failed", extra={"error": str(exc)})
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Knowledge retrieval is temporarily unavailable.",
-        )
-    except Exception:
-        logger.exception("Query pipeline failed")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Query processing failed. Please try again.",
-        )
+    response = await _answer_query(body)
 
     # Attach query usage to response so frontend can update the counter
     response_dict = response.model_dump()
@@ -133,24 +141,40 @@ async def deep_health(request: Request) -> dict:
     """Check Pinecone + Postgres connectivity."""
     checks: dict[str, str] = {}
 
-    try:
-        from pinecone import Pinecone
+    if not settings.FREE_ONLY:
+        try:
+            from pinecone import Pinecone
 
-        pc = Pinecone(api_key=settings.PINECONE_API_KEY)
-        pc.describe_index(settings.PINECONE_INDEX)
-        checks["pinecone"] = "ok"
-    except Exception as exc:
-        checks["pinecone"] = f"error: {type(exc).__name__}"
+            pc = Pinecone(api_key=settings.PINECONE_API_KEY)
+            pc.describe_index(settings.PINECONE_INDEX)
+            checks["pinecone"] = "ok"
+        except Exception as exc:
+            checks["pinecone"] = f"error: {type(exc).__name__}"
 
     try:
         import asyncpg
 
         conn = await asyncpg.connect(settings.DATABASE_URL)
-        await conn.execute("SELECT 1")
-        await conn.close()
+        try:
+            await conn.execute("SELECT 1")
+            if settings.FREE_ONLY:
+                table = await conn.fetchval("SELECT to_regclass('public.sourciq_chunks')::text")
+                checks["vector_store"] = "ok" if table else "migration pending"
+                if table:
+                    has_chunks = await conn.fetchval("SELECT EXISTS (SELECT 1 FROM public.sourciq_chunks)")
+                    checks["search_index"] = "ok" if has_chunks else "index empty"
+        finally:
+            await conn.close()
         checks["postgres"] = "ok"
     except Exception as exc:
         checks["postgres"] = f"error: {type(exc).__name__}"
+
+    if settings.FREE_ONLY:
+        checks["google_sign_in"] = "ok" if settings.GOOGLE_CLIENT_ID else "not configured"
+        checks["inference_configured"] = (
+            "ok" if os.environ.get("CLOUDFLARE_ACCOUNT_ID") and os.environ.get("CLOUDFLARE_API_TOKEN")
+            else "not configured"
+        )
 
     all_ok = all(v == "ok" for v in checks.values())
     return {"status": "healthy" if all_ok else "degraded", "checks": checks}

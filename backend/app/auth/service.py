@@ -83,6 +83,8 @@ def verify_google_token(id_token: str) -> dict:
     Raises AuthError with a generic message on any failure —
     deliberately vague to prevent oracle attacks.
     """
+    if not settings.GOOGLE_CLIENT_ID:
+        raise AuthError("Google sign-in is unavailable.")
     try:
         claims = google_id_token.verify_oauth2_token(
             id_token,

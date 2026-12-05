@@ -195,6 +195,10 @@ def _call_claude(user_prompt: str) -> str:
     Call Claude API with the system prompt and user prompt.
     Returns the response text.
     """
+    if settings.FREE_ONLY:
+        from app.core.free_inference import generate
+
+        return generate(_build_system_prompt(), user_prompt)
     client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
 
     try:

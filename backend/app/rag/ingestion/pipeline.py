@@ -16,10 +16,12 @@ Usage (from ingest.py CLI):
     result = await ingest_document(path, namespace="kubernetes-docs")
 """
 
+import asyncio
 import logging
 import time
 from pathlib import Path
 
+from app.core.config import settings
 from app.core.exceptions import (
     ChunkError,
     EmbeddingError,
@@ -28,6 +30,7 @@ from app.core.exceptions import (
 )
 from app.core.models import ParsedDocument
 from app.db.registry import IngestionStatus, register_document, update_status
+from app.db.vector_chunks import replace_document_chunks
 from app.rag.ingestion.embedder import embed_chunks
 from app.rag.ingestion.indexer import upsert_chunks
 from ingestion.chunkers.header_aware import chunk_document
@@ -139,7 +142,7 @@ async def ingest_document(
     # ── Stage 3: Embed ──────────────────────────────────────────────
     logger.info("Stage 3/4 — Embedding", extra={"chunks": len(chunks)})
     try:
-        embeddings = embed_chunks(chunks)
+        embeddings = await asyncio.to_thread(embed_chunks, chunks)
     except EmbeddingError as exc:
         await update_status(doc.doc_id, IngestionStatus.FAILED, error=str(exc))
         raise
@@ -147,12 +150,15 @@ async def ingest_document(
     await update_status(doc.doc_id, IngestionStatus.INDEXING)
 
     # ── Stage 4: Index ──────────────────────────────────────────────
-    logger.info("Stage 4/4 — Indexing into Pinecone", extra={"namespace": namespace})
+    logger.info("Stage 4/4 — Indexing chunks", extra={"namespace": namespace})
     try:
-        upsert_chunks(chunks, embeddings, namespace=namespace)
-    except IndexError as exc:
-        await update_status(doc.doc_id, IngestionStatus.FAILED, error=str(exc))
-        raise
+        if settings.FREE_ONLY:
+            await replace_document_chunks(doc.doc_id, chunks, embeddings)
+        else:
+            await asyncio.to_thread(upsert_chunks, chunks, embeddings, namespace=namespace)
+    except Exception as exc:
+        await update_status(doc.doc_id, IngestionStatus.FAILED, error="Chunk indexing failed")
+        raise IndexError("Chunk indexing failed") from exc
 
     # ── Complete ─────────────────────────────────────────────────────
     total_tokens = sum(c.metadata.token_count for c in chunks)

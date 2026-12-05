@@ -17,6 +17,7 @@ Latency breakdown (typical):
     Total:             ~1850ms
 """
 
+import asyncio
 import logging
 import os
 import time
@@ -25,7 +26,9 @@ from typing import Any, Iterator, Optional
 
 from app.core.config import settings
 from app.core.exceptions import InsufficientContextError, RetrievalError
+from app.core.free_inference import GENERATION_MODEL
 from app.core.models import Citation, QueryResponse
+from app.db.vector_chunks import search_document_chunks
 from app.rag.generation.generator import generate_answer
 from app.rag.ingestion.embedder import embed_query
 from app.rag.retrieval.reranker import (
@@ -200,8 +203,8 @@ async def run_query(
                     as_type="span",
                     name="embed-query",
                 ) as s_embed:
-                    query_embedding = embed_query(question)
-                    query_sparse = encode_sparse(question)
+                    query_embedding = await asyncio.to_thread(embed_query, question)
+                    query_sparse = None if settings.FREE_ONLY else encode_sparse(question)
                     embed_toks = len(question.split()) * 2  # rough estimate
                     s_embed.update(
                         output={
@@ -216,13 +219,19 @@ async def run_query(
                     name="retrieve-chunks",
                 ) as s_retrieve:
                     try:
-                        retrieved_chunks = hybrid_search(
-                            query_embedding=query_embedding,
-                            query_sparse=query_sparse,
-                            namespace=namespace,
-                            alpha=alpha,
-                            filter_doc_ids=filter_doc_ids,
-                        )
+                        if settings.FREE_ONLY:
+                            retrieved_chunks = await search_document_chunks(
+                                question, query_embedding, namespace,
+                                min(settings.TOP_K_RETRIEVAL, 20),
+                                settings.HYBRID_ALPHA if alpha is None else alpha,
+                                filter_doc_ids,
+                            )
+                        else:
+                            retrieved_chunks = await asyncio.to_thread(
+                                hybrid_search, query_embedding=query_embedding,
+                                query_sparse=query_sparse, namespace=namespace,
+                                alpha=alpha, filter_doc_ids=filter_doc_ids,
+                            )
                     except RetrievalError as exc:
                         s_retrieve.update(
                             level="ERROR",
@@ -252,7 +261,8 @@ async def run_query(
                     as_type="span",
                     name="rerank-cohere",
                 ) as s_rerank:
-                    ranked_chunks = rerank_chunks(
+                    ranked_chunks = await asyncio.to_thread(
+                        rerank_chunks,
                         query=question,
                         chunks=retrieved_chunks,
                     )
@@ -287,10 +297,11 @@ async def run_query(
                 with _observation(
                     as_type="generation",
                     name="generate-answer",
-                    model="claude-sonnet",
+                    model=GENERATION_MODEL if settings.FREE_ONLY else settings.CLAUDE_MODEL,
                 ) as s_gen:
                     try:
-                        answer = generate_answer(
+                        answer = await asyncio.to_thread(
+                            generate_answer,
                             question=question,
                             chunks=ranked_chunks,
                             confidence=confidence,
@@ -314,7 +325,7 @@ async def run_query(
                     )
                     out_tok = len(answer.split()) * 2  # rough estimate
 
-                    cost_usd = (
+                    cost_usd = 0.0 if settings.FREE_ONLY else (
                         (in_tok / 1000) * COST_PER_1K["claude_in"]
                         + (out_tok / 1000) * COST_PER_1K["claude_out"]
                         + (embed_toks / 1000) * COST_PER_1K["voyage"]
@@ -323,7 +334,7 @@ async def run_query(
 
                     s_gen.update(
                         output=answer[:500],  # truncate for Langfuse display
-                        usage={"input": in_tok, "output": out_tok},
+                        usage={} if settings.FREE_ONLY else {"input": in_tok, "output": out_tok},
                         metadata={"cost_usd": round(cost_usd, 5)},
                     )
 

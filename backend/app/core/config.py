@@ -12,7 +12,7 @@ so they can be adjusted per document collection without code changes.
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, computed_field, field_validator
+from pydantic import Field, computed_field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/app/core/config.py → repo root is three levels up from backend/
@@ -21,21 +21,22 @@ _ENV_FILE = _REPO_ROOT / ".env"
 
 
 class Settings(BaseSettings):
+    FREE_ONLY: bool = False
     # ── LLM ───────────────────────────────────────────────────
-    ANTHROPIC_API_KEY: str = Field(..., description="Anthropic API key")
+    ANTHROPIC_API_KEY: str = ""
     CLAUDE_MODEL: str = Field(default="claude-sonnet-4-5")
 
     # ── Embeddings ────────────────────────────────────────────
-    VOYAGE_API_KEY: str = Field(..., description="Voyage AI API key")
+    VOYAGE_API_KEY: str = ""
     VOYAGE_MODEL: str = Field(default="voyage-2")
     VOYAGE_DIMS: int = Field(default=1024, description="Must match Pinecone index dimensions")
 
     # ── Vector DB ─────────────────────────────────────────────
-    PINECONE_API_KEY: str = Field(..., description="Pinecone API key")
+    PINECONE_API_KEY: str = ""
     PINECONE_INDEX: str = Field(default="documind")
 
     # ── Reranking ─────────────────────────────────────────────
-    COHERE_API_KEY: str = Field(..., description="Cohere API key")
+    COHERE_API_KEY: str = ""
     COHERE_MODEL: str = Field(default="rerank-english-v3.0")
 
     # ── Database ──────────────────────────────────────────────
@@ -66,7 +67,7 @@ class Settings(BaseSettings):
 
     # ── Auth ───────────────────────────────────────────────────
     # Auth
-    GOOGLE_CLIENT_ID: str = Field(..., description="Google OAuth client ID")
+    GOOGLE_CLIENT_ID: str = Field(default="", description="Google OAuth client ID")
 
     # ── Langfuse (observability) ──────────────────────────────
     LANGFUSE_SECRET_KEY: str = Field(default="", description="Langfuse secret key")
@@ -77,6 +78,20 @@ class Settings(BaseSettings):
     CONFIDENCE_THRESHOLD: float = Field(
         default=0.6, description="Min rerank score before generation"
     )
+
+    @model_validator(mode="after")
+    def check_provider_configuration(self):
+        if self.FREE_ONLY:
+            if "CHUNK_SIZE" not in self.model_fields_set:
+                self.CHUNK_SIZE = 384
+            if not 0 <= self.CHUNK_OVERLAP < self.CHUNK_SIZE <= 384:
+                raise ValueError("Free embeddings require chunks up to 384 tokens and a smaller overlap")
+        else:
+            required = ("ANTHROPIC_API_KEY", "VOYAGE_API_KEY", "PINECONE_API_KEY", "COHERE_API_KEY", "GOOGLE_CLIENT_ID")
+            missing = [name for name in required if not getattr(self, name).strip()]
+            if missing:
+                raise ValueError("Missing required provider settings: " + ", ".join(missing))
+        return self
 
     @field_validator("DATABASE_URL")
     @classmethod
@@ -111,6 +126,7 @@ class Settings(BaseSettings):
         env_file=_ENV_FILE if _ENV_FILE.exists() else None,
         env_file_encoding="utf-8",
         case_sensitive=False,
+        hide_input_in_errors=True,
     )
 
 

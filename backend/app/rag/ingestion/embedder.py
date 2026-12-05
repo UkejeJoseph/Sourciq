@@ -53,6 +53,16 @@ def embed_chunks(chunks: list[DocumentChunk]) -> list[list[float]]:
     if not chunks:
         return []
 
+    if settings.FREE_ONLY:
+        from app.core.free_inference import FreeInferenceError, embed
+
+        texts = [chunk.text for chunk in chunks]
+        try:
+            return [vector for index in range(0, len(texts), _BATCH_SIZE)
+                    for vector in embed(texts[index:index + _BATCH_SIZE])]
+        except (FreeInferenceError, ValueError) as exc:
+            raise EmbeddingError(str(exc)) from exc
+
     client = voyageai.Client(api_key=settings.VOYAGE_API_KEY)
     all_embeddings: list[list[float]] = []
     total = len(chunks)
@@ -103,6 +113,10 @@ def embed_query(text: str) -> list[float]:
     Returns:
         Single embedding vector (1024-dim for voyage-2).
     """
+    if settings.FREE_ONLY:
+        from app.core.free_inference import embed
+
+        return embed([text])[0]
     client = voyageai.Client(api_key=settings.VOYAGE_API_KEY)
     result = _embed_with_retry(client, [text], input_type="query")
     return result[0]

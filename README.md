@@ -1,4 +1,4 @@
-> **Source:** This copy was imported from [AttiR/Sourciq](https://github.com/AttiR/Sourciq). Original authorship and licence are retained; see [UPSTREAM.md](UPSTREAM.md).
+> **Source:** This repository includes code from [AttiR/Sourciq](https://github.com/AttiR/Sourciq). Original authorship and licence are retained; see [UPSTREAM.md](UPSTREAM.md).
 
 # Sourciq
 

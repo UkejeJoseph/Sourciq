@@ -14,6 +14,7 @@ import {
 } from "react";
 
 import { ApiError, api } from "../api/client";
+import { passwordClient } from "../auth/passwordClient";
 import type { User } from "../types/api";
 
 // ── Types ──────────────────────────────────────────────────────────
@@ -26,6 +27,7 @@ interface AuthState {
 
 interface AuthActions {
   signInWithGoogle: (googleCredential: string) => Promise<void>;
+  signInWithEmailToken: (credential: string) => Promise<void>;
   signOut:          () => void;
   refreshUser:      () => Promise<void>;
 }
@@ -68,7 +70,13 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     }
   }, []);
 
+  const signInWithEmailToken = useCallback(async (credential: string): Promise<void> => {
+    const user = await api.auth.me(credential);
+    setState({ user, credential, loading: false });
+  }, []);
+
   const signOut = useCallback((): void => {
+    void passwordClient?.auth.signOut({ scope: "local" });
     setState(INITIAL_STATE);
   }, []);
 
@@ -87,8 +95,8 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   }, [state.credential]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ ...state, signInWithGoogle, signOut, refreshUser }),
-    [state, signInWithGoogle, signOut, refreshUser],
+    () => ({ ...state, signInWithGoogle, signInWithEmailToken, signOut, refreshUser }),
+    [state, signInWithGoogle, signInWithEmailToken, signOut, refreshUser],
   );
 
   return (

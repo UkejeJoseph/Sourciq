@@ -23,6 +23,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.auth.service import (
@@ -30,6 +31,7 @@ from app.auth.service import (
     get_or_create_user,
     verify_google_token,
 )
+from app.core.supabase_auth import verify_supabase_token
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -68,15 +70,16 @@ async def get_current_user(
         )
 
     try:
-        claims = verify_google_token(credentials.credentials)
-    except AuthError as exc:
+        claims = await run_in_threadpool(verify_supabase_token, credentials.credentials)
+        if claims is None:
+            claims = await run_in_threadpool(verify_google_token, credentials.credentials)
+        user = await get_or_create_user(claims)
+    except (AuthError, ValueError) as exc:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
+            status_code=exc.status_code if isinstance(exc, AuthError) else status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc) if isinstance(exc, AuthError) else "Invalid authentication token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-
-    user = await get_or_create_user(claims)
 
     if not user.get("is_active", False):
         raise HTTPException(
@@ -120,14 +123,16 @@ async def google_auth(body: GoogleAuthRequest) -> dict:
     Authorization: Bearer on all subsequent requests.
     """
     try:
-        claims = verify_google_token(body.credential)
+        claims = await run_in_threadpool(verify_google_token, body.credential)
+        user = await get_or_create_user(claims)
     except AuthError as exc:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=exc.status_code,
             detail=str(exc),
         )
 
-    user = await get_or_create_user(claims)
+    if not user.get("is_active"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is inactive.")
     logger.info("User authenticated", extra={"user_id": user["id"]})
 
     return _safe_user(user)

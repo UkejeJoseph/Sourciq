@@ -134,6 +134,8 @@ async def get_or_create_user(claims: dict) -> dict:
             claims.get("picture"),
         )
         return dict(row)
+    except asyncpg.UniqueViolationError as exc:
+        raise AuthError("This email already uses a different sign-in method.", status_code=409) from exc
     finally:
         await conn.close()
 

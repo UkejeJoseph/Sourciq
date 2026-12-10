@@ -10,6 +10,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Footer from "../components/Footer";
 import { useAuth } from "../context/AuthContext";
+import { PasswordSignIn } from "../auth/PasswordSignIn";
+import { passwordClient } from "../auth/passwordClient";
 
 declare global {
   interface Window {
@@ -46,7 +48,7 @@ const PROOF_POINTS = [
 ] as const;
 
 export default function LoginPage() {
-  const { signInWithGoogle } = useAuth();
+  const { signInWithGoogle, signInWithEmailToken } = useAuth();
   const btnRef = useRef<HTMLDivElement>(null);
   const [error,   setError]   = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -182,7 +184,9 @@ export default function LoginPage() {
           </div>
 
           {/* Google button container */}
-          {!CLIENT_ID ? (
+          {CLIENT_ID ? (
+            <div ref={btnRef} className="mb-4" />
+          ) : !passwordClient && (
             <div role="alert"
                  className="mb-4 px-4 py-3 rounded-lg bg-warning-bg border
                             border-warning-border text-sm text-warning-text">
@@ -190,9 +194,8 @@ export default function LoginPage() {
               Set <code className="font-mono text-xs">VITE_GOOGLE_CLIENT_ID</code> in
               Vercel environment variables and redeploy.
             </div>
-          ) : (
-            <div ref={btnRef} className="mb-4" />
           )}
+          {passwordClient && <PasswordSignIn onSignIn={signInWithEmailToken} />}
 
           {/* Loading */}
           {loading && (
@@ -216,7 +219,7 @@ export default function LoginPage() {
           {/* Divider */}
           <div className="flex items-center gap-3 my-8">
             <div className="flex-1 h-px bg-edge" />
-            <span className="text-xs text-ink-disabled">secure via Google OAuth</span>
+            <span className="text-xs text-ink-disabled">Secure sign-in</span>
             <div className="flex-1 h-px bg-edge" />
           </div>
 

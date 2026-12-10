@@ -14,6 +14,7 @@ Changes from Day 2:
 import logging
 import os
 import secrets
+from app.core.supabase_auth import password_auth_configured
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse
@@ -171,6 +172,7 @@ async def deep_health(request: Request) -> dict:
 
     if settings.FREE_ONLY:
         checks["google_sign_in"] = "ok" if settings.GOOGLE_CLIENT_ID else "not configured"
+        checks["password_sign_in"] = "ok" if password_auth_configured() else "not configured"
         checks["inference_configured"] = (
             "ok" if os.environ.get("CLOUDFLARE_ACCOUNT_ID") and os.environ.get("CLOUDFLARE_API_TOKEN")
             else "not configured"
